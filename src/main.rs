@@ -15,6 +15,7 @@ use embassy_rp::{
     usb::{Driver, InterruptHandler},
 };
 use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, channel::Channel};
+use embassy_time::Duration;
 use embassy_time::Timer;
 use gpio::{Level, Output};
 use static_cell::StaticCell;
@@ -25,7 +26,9 @@ mod debug;
 mod keypad;
 mod rtu_relays;
 
-static BUTTONS: Channel<ThreadModeRawMutex, KeyPress, 16> = Channel::new();
+const RELAY_ON_DURATION: Duration = Duration::from_millis(100);
+
+pub static BUTTONS: Channel<ThreadModeRawMutex, KeyPress, 16> = Channel::new();
 
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
@@ -76,14 +79,14 @@ async fn main(spawner: Spawner) {
 
     let mut rtu_relays = RTURelays::new(uart, rts).await;
     let rx = BUTTONS.receiver();
-    let mut on = [false; 16];
     loop {
         let btn = rx.receive().await;
 
         let slave = (btn.0 / 8) + 1;
         let coil = (btn.0 % 8) as u16;
 
-        on[btn.0 as usize] = !on[btn.0 as usize];
-        rtu_relays.set_coil(slave, coil, on[btn.0 as usize]).await;
+        rtu_relays.set_coil(slave, coil, true).await;
+        Timer::after(RELAY_ON_DURATION).await;
+        rtu_relays.set_coil(slave, coil, false).await;
     }
 }
